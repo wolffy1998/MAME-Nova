@@ -40,7 +40,6 @@
 !/mame.doxygen
 !/*.md
 !/*.bdf
-!/uismall-OFL.txt
 !/LICENSE
 /.idea
 .vscode
