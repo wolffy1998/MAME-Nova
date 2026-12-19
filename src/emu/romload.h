@@ -14,6 +14,7 @@
 #pragma once
 
 #include "chd.h"
+#include "ips.h"
 
 #include <functional>
 #include <initializer_list>
@@ -490,6 +491,8 @@ private:
 	void process_region_list();
 
 	// internal state
+	ips::patches        m_ips;
+	ips::chunks const * m_ips_current = nullptr;
 	running_machine &   m_machine;            // reference to our machine
 
 	int                 m_warnings;           // warning count during processing

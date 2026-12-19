@@ -288,6 +288,13 @@ media_auditor::summary media_auditor::audit_media(const char *validation)
 
 				if (record)
 				{
+					// Ignore system ROM checksum differences only. Keep the original hashes for parent matching.
+					uint32_t crc;
+					if (record->type() == media_type::ROM && record->substatus() == audit_substatus::FOUND_BAD_CHECKSUM
+							&& hashes.crc(crc) && m_enumerator.options().bool_value("skip_crc"))
+						record->set_status(audit_status::GOOD, hashes.flag(util::hash_collection::FLAG_BAD_DUMP)
+								? audit_substatus::GOOD_NEEDS_REDUMP : audit_substatus::GOOD);
+
 					// see if the actual content found belongs to a parent
 					auto const matchesshared(parentroms.actual_matches_shared(device, *record));
 					if (matchesshared.first)

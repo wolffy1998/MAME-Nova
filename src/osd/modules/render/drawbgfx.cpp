@@ -528,7 +528,7 @@ MODULE_DEFINITION(RENDERER_BGFX, osd::video_bgfx)
 //  CONSTANTS
 //============================================================
 
-uint16_t const renderer_bgfx::CACHE_SIZE = 1024;
+uint16_t const renderer_bgfx::CACHE_SIZE = 2048;
 uint32_t const renderer_bgfx::PACKABLE_SIZE = 128;
 uint32_t const renderer_bgfx::WHITE_HASH = 0x87654321;
 char const *const renderer_bgfx::WINDOW_PREFIX = "Window 0, ";
@@ -1607,7 +1607,8 @@ bool renderer_bgfx::update_atlas()
 		m_hash_to_entry.clear();
 
 		std::vector<std::vector<rectangle_packer::packed_rectangle>> packed;
-		if (m_packer.pack(m_texinfo, packed, CACHE_SIZE))
+		// Only one texture backs the atlas. Separate packs reuse the same coordinates.
+		if (m_packer.pack(m_texinfo, packed, CACHE_SIZE) && packed.size() == 1)
 		{
 			process_atlas_packs(packed);
 		}

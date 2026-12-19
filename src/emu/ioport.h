@@ -440,6 +440,15 @@ private:
 	u8                          m_current;                                      // current value
 	u8                          m_current4way;                                  // current 4-way value
 	u8                          m_previous;                                     // previous value
+
+	// GSC2007 V5: remember the last single direction on each axis.
+	u8 m_prev_horizontal = 0;
+	u8 m_prev_vertical = 0;
+
+	void resolve_opposing_directions();
+	void smooth_diagonal_transition();
+	void update_4way_state(running_machine *machine);
+	bool is_diagonal(u8 dir) const;
 };
 DECLARE_ENUM_INCDEC_OPERATORS(digital_joystick::direction_t)
 

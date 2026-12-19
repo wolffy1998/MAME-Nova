@@ -1246,7 +1246,8 @@ void mame_ui_manager::draw_text_box(render_target &target, std::string_view text
 	ui::text_layout layout = create_layout(target, maximum_width, justify);
 
 	// add text to it
-	layout.add_text(text);
+	// Follow the theme for standard loading and popup boxes only.
+	layout.add_text(text, (backcolor == colors().background_color()) ? colors().text_color() : rgb_t::white());
 
 	// and draw the result
 	draw_text_box(target, layout, xpos, ypos, backcolor);

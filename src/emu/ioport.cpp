@@ -571,51 +571,151 @@ void digital_joystick::frame_update()
 				m_current |= 1 << direction;
 		}
 
-	// lock out opposing directions (left + right or up + down)
+	// GSC2007 V5: resolve each axis before selecting the four-way output.
+	resolve_opposing_directions();
+	update_4way_state(machine);
+}
+
+
+void digital_joystick::resolve_opposing_directions()
+{
+	// 处理水平方向（左+右）
+	u8 horiz_mask = LEFT_BIT | RIGHT_BIT;
+	u8 horiz_current = m_current & horiz_mask;
+
+	// 两个相反方向同时按下
+	if (horiz_current == horiz_mask)
+	{
+		// 屏蔽上次单独按下的方向，保留"新按下"的方向
+		m_current &= ~(m_prev_horizontal & horiz_mask);
+	}
+	// 只有一个方向按下，记录该状态供下一帧使用
+	else if (horiz_current != 0)
+	{
+		m_prev_horizontal = horiz_current;
+	}
+
+	// 方向切换时（上一帧A方向，这一帧B方向），第一帧互斥
+	if (((m_current | m_previous) & horiz_mask) == horiz_mask)
+	{
+		m_current &= ~horiz_mask;
+	}
+
+	// 处理垂直方向（上+下）- 逻辑与水平方向相同
+	u8 vert_mask = UP_BIT | DOWN_BIT;
+	u8 vert_current = m_current & vert_mask;
+
+	if (vert_current == vert_mask)
+	{
+		m_current &= ~(m_prev_vertical & vert_mask);
+	}
+	else if (vert_current != 0)
+	{
+		m_prev_vertical = vert_current;
+	}
+
+	if (((m_current | m_previous) & vert_mask) == vert_mask)
+	{
+		m_current &= ~vert_mask;
+	}
+
+	//-------------------mame原始代码,相反输入互斥，用于对优化代码进行极端情况的补充，-------------------
 	if ((m_current & (UP_BIT | DOWN_BIT)) == (UP_BIT | DOWN_BIT))
 		m_current &= ~(UP_BIT | DOWN_BIT);
 	if ((m_current & (LEFT_BIT | RIGHT_BIT)) == (LEFT_BIT | RIGHT_BIT))
 		m_current &= ~(LEFT_BIT | RIGHT_BIT);
+	//-------------------mame原始代码,相反输入互斥，用于对优化代码进行极端情况的补充，-------------------
 
-	// only update 4-way case if joystick has moved
-	if (m_current != m_previous)
+	// 处理8方向平滑切换（对角线方向切换优化）
+	smooth_diagonal_transition();
+}
+
+
+//-------------------------------------------------
+//  smooth_diagonal_transition - 优化对角线方向
+//  之间的平滑切换
+//-------------------------------------------------
+
+void digital_joystick::smooth_diagonal_transition()
+{
+	// 提取当前和上一帧的方向位
+	u8 curr = m_current & (LEFT_BIT | RIGHT_BIT | UP_BIT | DOWN_BIT);
+	u8 prev = m_previous & (LEFT_BIT | RIGHT_BIT | UP_BIT | DOWN_BIT);
+
+	// 如果状态没变或当前无输入，无需处理
+	if (curr == prev || curr == 0)
+		return;
+
+	// 定义对角线切换模式：从(prev)到(curr)需要"固定"某个轴
+	// 使用数组存储转换规则，避免冗长的if-else链
+	static const u8 transitions[8][3] = {
+		// {起始状态, 目标状态, 需要保留的轴（屏蔽另一个轴的变化）}
+		{ RIGHT_BIT | DOWN_BIT,  LEFT_BIT | DOWN_BIT,  UP_BIT | DOWN_BIT  },  // 右下 -> 左下，保留下
+		{ LEFT_BIT  | DOWN_BIT,  RIGHT_BIT | DOWN_BIT, UP_BIT | DOWN_BIT  },  // 左下 -> 右下，保留下
+		{ RIGHT_BIT | UP_BIT,    LEFT_BIT | UP_BIT,    UP_BIT | DOWN_BIT  },  // 右上 -> 左上，保留上
+		{ LEFT_BIT  | UP_BIT,    RIGHT_BIT | UP_BIT,   UP_BIT | DOWN_BIT  },  // 左上 -> 右上，保留上
+		{ LEFT_BIT  | DOWN_BIT,  LEFT_BIT | UP_BIT,    LEFT_BIT | RIGHT_BIT }, // 左下 -> 左上，保留左
+		{ RIGHT_BIT | DOWN_BIT,  RIGHT_BIT | UP_BIT,   LEFT_BIT | RIGHT_BIT }, // 右下 -> 右上，保留右
+		{ LEFT_BIT  | UP_BIT,    LEFT_BIT | DOWN_BIT,  LEFT_BIT | RIGHT_BIT }, // 左上 -> 左下，保留左
+		{ RIGHT_BIT | UP_BIT,    RIGHT_BIT | DOWN_BIT, LEFT_BIT | RIGHT_BIT }  // 右上 -> 右下，保留右
+	};
+
+	// 遍历查找匹配的状态转换
+	for (int i = 0; i < 8; i++)
 	{
-		m_current4way = m_current;
-
-		//
-		//  If joystick is pointing at a diagonal, acknowledge that the player moved
-		//  the joystick by favoring a direction change.  This minimizes frustration
-		//  and maximizes responsiveness.
-		//
-		//  For example, if you are holding "left" then switch to "up" (where both left
-		//  and up are briefly pressed at the same time), we'll transition immediately
-		//  to "up."
-		//
-		//  Zero any switches that didn't change from the previous to current state.
-		//
-		if ((m_current4way & (UP_BIT | DOWN_BIT)) &&
-			(m_current4way & (LEFT_BIT | RIGHT_BIT)))
+		if (prev == transitions[i][0] && curr == transitions[i][1])
 		{
-			m_current4way ^= m_current4way & m_previous;
-		}
-
-		//
-		//  If we are still pointing at a diagonal, we are in an indeterminant state.
-		//
-		//  This could happen if the player moved the joystick from the idle position directly
-		//  to a diagonal, or from one diagonal directly to an extreme diagonal.
-		//
-		//  The chances of this happening with a keyboard are slim, but we still need to
-		//  constrain this case. Let's pick the horizontal axis.
-		//
-		if ((m_current4way & (UP_BIT | DOWN_BIT)) &&
-			(m_current4way & (LEFT_BIT | RIGHT_BIT)))
-		{
-			m_current4way &= ~(UP_BIT | DOWN_BIT);
+			// 屏蔽变化的轴，保留固定的轴
+			m_current &= transitions[i][2];
+			return;
 		}
 	}
-	else
-		m_current4way &= m_current;
+}
+
+
+//-------------------------------------------------
+//  update_4way_state - 更新4方向摇杆状态
+//-------------------------------------------------
+
+void digital_joystick::update_4way_state(running_machine *machine)
+{
+	// 只有状态变化时才更新4向状态
+	if (m_current == m_previous)
+		return;
+
+	m_current4way = m_current;
+
+	// 如果对角线方向，优先保留最近变化的方向
+	if (is_diagonal(m_current4way))
+	{
+		// 通过与上一帧异或，找出变化的方向位
+		u8 changed = m_current4way ^ m_previous;
+
+		// 如果某个方向是新按下的，优先保留它
+		if (changed != 0)
+		{
+			m_current4way &= changed;
+		}
+
+		// 如果还是对角线（同时变化了两个轴），随机选择一个
+		if (is_diagonal(m_current4way) && machine != nullptr)
+		{
+			if (machine->rand() & 1)
+				m_current4way &= ~(LEFT_BIT | RIGHT_BIT);  // 保留垂直方向
+			else
+				m_current4way &= ~(UP_BIT | DOWN_BIT);     // 保留水平方向
+		}
+	}
+}
+
+
+//-------------------------------------------------
+//  is_diagonal - 检查是否是对角线方向
+//-------------------------------------------------
+
+bool digital_joystick::is_diagonal(u8 dir) const
+{
+	return (dir & (UP_BIT | DOWN_BIT)) && (dir & (LEFT_BIT | RIGHT_BIT));
 }
 
 

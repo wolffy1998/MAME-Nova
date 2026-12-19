@@ -41,6 +41,7 @@ std::vector<submenu::option> submenu::misc_options()
 			{ option_type::EMU,  N_("Cheats"),                                                   OPTION_CHEAT },
 			{ option_type::EMU,  N_("Show mouse pointer"),                                       OPTION_UI_MOUSE },
 			{ option_type::EMU,  N_("Confirm quit from emulation"),                              OPTION_CONFIRM_QUIT },
+			{ option_type::EMU,  N_("Skip ROM CRC check"),                                       "skip_crc" },
 			{ option_type::EMU,  N_("Skip system information screen"),                           OPTION_SKIP_GAMEINFO },
 			{ option_type::UI,   N_("Force 4:3 aspect for snapshot display"),                    OPTION_FORCED4X3 },
 			{ option_type::UI,   N_("Use image as background"),                                  OPTION_USE_BACKGROUND },
@@ -507,7 +508,7 @@ void submenu::custom_render(uint32_t flags, void *selectedref, float top, float 
 		option &selected_sm_option(*reinterpret_cast<option *>(selectedref));
 		if (selected_sm_option.entry)
 		{
-			char const *const bottomtext[] = { selected_sm_option.entry->description() };
+			char const *const bottomtext[] = { _(selected_sm_option.entry->description()) };
 			draw_text_box(
 					std::begin(bottomtext), std::end(bottomtext),
 					origx1, origx2, origy2 + tb_border(), origy2 + bottom,

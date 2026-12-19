@@ -794,8 +794,14 @@ std::unique_ptr<emu_file> rom_load_manager::open_rom_file(
 
 int rom_load_manager::rom_fread(emu_file *file, u8 *buffer, int length, const rom_entry *parent_region)
 {
-	if (file) // files just pass through
-		return file->read(buffer, length);
+	if (file)
+	{
+		u64 const position = m_ips_current ? file->tell() : 0;
+		int const bytes = file->read(buffer, length);
+		if (m_ips_current && bytes > 0)
+			ips::apply_patch(*m_ips_current, position, buffer, bytes);
+		return bytes;
+	}
 
 	if (!ROMREGION_ISERASE(parent_region)) // otherwise, fill with randomness unless it was already specifically erased
 		fill_random(buffer, length);
@@ -1053,6 +1059,15 @@ void rom_load_manager::process_rom_entries(
 					handle_missing_file(romp, tried_file_names, std::error_condition());
 			}
 
+			m_ips_current = nullptr;
+			u32 crc;
+			if (file && !from_list && !m_ips.empty() && util::hash_collection(romp->hashdata()).crc(crc))
+			{
+				auto const match = m_ips.find(crc);
+				if (match != m_ips.end())
+					m_ips_current = &match->second;
+			}
+
 			// loop until we run out of reloads
 			do
 			{
@@ -1080,7 +1095,13 @@ void rom_load_manager::process_rom_entries(
 				if (baserom)
 				{
 					LOG("Verifying length (%X) and checksums\n", explength);
-					verify_length_and_hash(file.get(), baserom->name(), explength, util::hash_collection(baserom->hashdata()));
+					util::hash_collection const hashes(baserom->hashdata());
+					// Keep software lists, length errors and dump warnings on the standard path.
+					bool const skip = !from_list && machine().options().bool_value("skip_crc") && file
+							&& hashes.crc(crc) && (file->size() == u32(explength))
+							&& !hashes.flag(util::hash_collection::FLAG_BAD_DUMP) && !hashes.flag(util::hash_collection::FLAG_NO_DUMP);
+					if (!skip)
+						verify_length_and_hash(file.get(), baserom->name(), explength, hashes);
 					LOG("Verify finished\n");
 				}
 
@@ -1091,6 +1112,7 @@ void rom_load_manager::process_rom_entries(
 				explength = 0;
 			}
 			while (ROMENTRY_ISRELOAD(romp));
+			m_ips_current = nullptr;
 
 			// close the file
 			if (file)
@@ -1613,8 +1635,31 @@ rom_load_manager::rom_load_manager(running_machine &machine)
 	// reset the disk list
 	m_chd_list.clear();
 
-	// process the ROM entries we were passed
+	// Match the Lua selector by driver CRC. For identical copies validate
+	// against the shortest selected ROM before applying to all of them.
+	ips::targets sizes;
+	for (device_t &device : device_enumerator(machine.root_device()))
+	{
+		for (auto region = rom_first_region(device); region; region = rom_next_region(region))
+		{
+			if (!ROMREGION_ISROMDATA(region))
+				continue;
+			for (auto rom = rom_first_file(region); rom; rom = rom_next_file(rom))
+			{
+				u32 crc;
+				if ((!ROM_GETBIOSFLAGS(rom) || ROM_GETBIOSFLAGS(rom) == device.system_bios())
+					&& util::hash_collection(rom->hashdata()).crc(crc))
+				{
+					u32 const size = rom_file_size(rom);
+					auto it = sizes.emplace(crc, size).first;
+					it->second = std::min(it->second, size);
+				}
+			}
+		}
+	}
+	m_ips = ips::load(machine.system().name, sizes, machine.options().value(ips::OPTION_IPSPATH));
 	process_region_list();
+	m_ips.clear();
 
 	// display the results and exit
 	display_rom_load_results(false);
